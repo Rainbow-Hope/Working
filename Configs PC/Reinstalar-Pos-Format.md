@@ -113,15 +113,29 @@ git --version; py --version; node --version; npm --version; gh --version; ffmpeg
 
 ## Modo automático (script)
 
-Em vez de digitar tudo, rode o script que faz Parte 1 + Parte 2 de uma vez:
+Em vez de digitar tudo, rode o script que faz Parte 1 + Parte 2 de uma vez. Há dois arquivos nesta pasta:
 
-1. Abra o **PowerShell como Administrador**.
+- **`Reinstalar.cmd`** — o lançador (é nele que você clica).
+- **`Reinstalar.ps1`** — o script de fato.
+
+### Jeito fácil (duplo-clique) — recomendado
+1. Dê **duplo-clique em `Reinstalar.cmd`**.
+2. O Windows abre a janela da **UAC** pedindo permissão de Administrador → clique em **Sim**.
+3. Aguarde até o "Concluido" e a verificação no final (a janela só fecha quando você apertar Enter).
+
+> Por que o `.cmd`? Um `.ps1` sozinho **não roda** com duplo-clique (abre no Bloco de Notas) e pode esbarrar na política de execução. O `.cmd` contorna isso e o `.ps1` **se auto-eleva** (pede a UAC) — você não precisa abrir o PowerShell como Admin manualmente.
+
+### Jeito manual (pelo terminal)
+1. Abra o PowerShell (pode ser sem Admin; o script se eleva sozinho).
 2. Vá até esta pasta, ex.: `cd "$env:USERPROFILE\Cofre\Configs PC"`
 3. Rode:
    ```powershell
-   powershell -ExecutionPolicy Bypass -File ".\Reinstalar-Pos-Format.ps1"
+   powershell -ExecutionPolicy Bypass -File ".\Reinstalar.ps1"
    ```
-4. Se no fim algo aparecer como **FALTA**, **feche e reabra** o PowerShell e rode o script de novo (ele é idempotente — pula o que já existe; o PATH só atualiza em sessão nova).
+
+### Observações
+- O script é **idempotente**: se algo aparecer como **FALTA** no fim, **feche e reabra** o PowerShell (ou rode o `.cmd` de novo) — ele pula o que já existe; o PATH só atualiza em sessão nova.
+- Já traz correções automáticas para dois tropeços comuns: coloca o **`dot` (Graphviz)** no PATH e reinstala o **`mermaid-cli`** com nova tentativa quando o download do Chromium falha por rede instável.
 
 ---
 

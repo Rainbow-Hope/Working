@@ -1,18 +1,40 @@
 <#
 =====================================================================
- Reinstalar-Pos-Format.ps1
+ Reinstalar.ps1
  Reinstala tudo que o Claude Code precisa para operar nesta maquina.
  Instala: runtimes (Git, Python, Node) + ferramentas CLI (winget)
           + bibliotecas Python (pip) + pacotes Node (npm).
 ---------------------------------------------------------------------
  COMO RODAR (apos formatar, com internet ativa):
-   1) Abra o PowerShell COMO ADMINISTRADOR
-   2) Cole esta linha e de Enter:
-        powershell -ExecutionPolicy Bypass -File ".\Reinstalar-Pos-Format.ps1"
-   3) Se algo nao for encontrado no fim, FECHE e REABRA o PowerShell
-      e rode o script de novo (ele e idempotente: pula o que ja existe).
+   - JEITO FACIL: de duplo-clique em  Reinstalar.cmd
+     (ele chama este script; a UAC vai pedir permissao de Admin).
+   - JEITO MANUAL: no PowerShell, rode:
+        powershell -ExecutionPolicy Bypass -File ".\Reinstalar.ps1"
+ Este script SE AUTO-ELEVA: se nao estiver como Administrador, ele
+ relanca a si mesmo elevado (aparece a janela da UAC). E idempotente:
+ rodar de novo so completa o que faltou.
 =====================================================================
 #>
+
+# --- AUTO-ELEVACAO: relanca como Administrador se necessario --------
+$principal = New-Object Security.Principal.WindowsPrincipal(
+    [Security.Principal.WindowsIdentity]::GetCurrent())
+$isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin) {
+    if ([string]::IsNullOrEmpty($PSCommandPath)) {
+        Write-Host "Rode este script a partir do arquivo .ps1 (ou do .cmd) para a auto-elevacao funcionar." -ForegroundColor Red
+        return
+    }
+    Write-Host "Solicitando privilegios de Administrador (confirme na janela da UAC)..." -ForegroundColor Yellow
+    try {
+        Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList @(
+            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`""
+        )
+    } catch {
+        Write-Host "Voce cancelou a elevacao. Sem Admin alguns pacotes podem falhar." -ForegroundColor Red
+    }
+    return  # encerra a instancia nao-elevada
+}
 
 $ErrorActionPreference = 'Continue'
 
@@ -35,17 +57,52 @@ function Install-Win($id) {
 
 function Section($t) { Write-Host "`n=== $t ===" -ForegroundColor Green }
 
-# --- Checagens iniciais -------------------------------------------
-$admin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()
-        ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $admin) {
-    Write-Host "AVISO: nao esta como Administrador. Alguns pacotes podem falhar." -ForegroundColor Yellow
-    Write-Host "       Ideal: feche e reabra o PowerShell como Administrador." -ForegroundColor Yellow
+function Ensure-Graphviz {
+    # O pacote winget do Graphviz nem sempre coloca o 'dot' no PATH.
+    # Localiza a pasta bin, adiciona ao PATH (sessao + usuario) e registra plugins.
+    if (Get-Command dot -ErrorAction SilentlyContinue) { return }
+    $candidatos = @()
+    $candidatos += Get-ChildItem -Path 'C:\Program Files\Graphviz*' -Directory -ErrorAction SilentlyContinue
+    $candidatos += Get-ChildItem -Path 'C:\Program Files (x86)\Graphviz*' -Directory -ErrorAction SilentlyContinue
+    foreach ($c in $candidatos) {
+        $bin = Join-Path $c.FullName 'bin'
+        if (Test-Path (Join-Path $bin 'dot.exe')) {
+            $userPath = [Environment]::GetEnvironmentVariable('Path','User')
+            if ($userPath -notlike "*$bin*") {
+                [Environment]::SetEnvironmentVariable('Path', ($userPath.TrimEnd(';') + ';' + $bin), 'User')
+            }
+            $env:Path = $env:Path + ';' + $bin
+            & (Join-Path $bin 'dot.exe') -c 2>$null   # registra os plugins do Graphviz
+            Write-Host "  -> Graphviz adicionado ao PATH: $bin" -ForegroundColor Cyan
+            return
+        }
+    }
 }
 
+function Install-MermaidCli {
+    # mermaid-cli baixa um Chromium via puppeteer; em rede instavel o download
+    # fica pela metade (pasta existe, .exe falta). Limpamos o cache e tentamos de novo.
+    Write-Host "  -> @mermaid-js/mermaid-cli (com Chromium do puppeteer)" -ForegroundColor Cyan
+    $pcache = Join-Path $env:USERPROFILE '.cache\puppeteer'
+    if (Test-Path $pcache) { Remove-Item -Recurse -Force $pcache -ErrorAction SilentlyContinue }
+    Remove-Item Env:\PUPPETEER_SKIP_DOWNLOAD -ErrorAction SilentlyContinue
+    npm install -g @mermaid-js/mermaid-cli
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "     (retry) baixando o Chromium separadamente e reinstalando..." -ForegroundColor Yellow
+        npx --yes puppeteer browsers install chrome
+        npm install -g @mermaid-js/mermaid-cli
+    }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "     (aviso) mermaid-cli nao instalou (rede/Chromium). E um EXTRA; o resto segue OK." -ForegroundColor Yellow
+        Write-Host "             Tente depois com:  npm install -g @mermaid-js/mermaid-cli" -ForegroundColor Yellow
+    }
+}
+
+# --- Checagem do winget -------------------------------------------
 if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
     Write-Host "ERRO: 'winget' nao encontrado." -ForegroundColor Red
-    Write-Host "      Abra a Microsoft Store, instale 'App Installer', reabra o PowerShell e rode de novo." -ForegroundColor Red
+    Write-Host "      Abra a Microsoft Store, instale 'App Installer', reabra e rode de novo." -ForegroundColor Red
+    Read-Host "`nPressione Enter para fechar"
     return
 }
 
@@ -73,6 +130,7 @@ Install-Win 'Microsoft.WindowsTerminal'  # terminal moderno
 Install-Win 'Microsoft.VisualStudioCode' # editor
 Install-Win 'Microsoft.VCRedist.2015+.x64' # DLLs p/ libs Python
 Update-SessionPath
+Ensure-Graphviz                          # garante o 'dot' no PATH
 
 # --- 3) Bibliotecas Python (pip) ----------------------------------
 Section "3/4  Bibliotecas Python (pip)"
@@ -88,7 +146,7 @@ if (Get-Command py -ErrorAction SilentlyContinue) {
 Section "4/4  Pacotes Node (npm global)"
 if (Get-Command npm -ErrorAction SilentlyContinue) {
     npm install -g @anthropic-ai/claude-code      # <- reinstala o Claude Code
-    npm install -g @mermaid-js/mermaid-cli        # diagramas mermaid -> png/svg
+    Install-MermaidCli                            # diagramas mermaid (com retry)
     npm install -g markdownlint-cli               # lint de markdown
     npm install -g prettier                       # formatador
 } else {
@@ -98,6 +156,7 @@ if (Get-Command npm -ErrorAction SilentlyContinue) {
 
 # --- Verificacao final --------------------------------------------
 Update-SessionPath
+Ensure-Graphviz
 Section "Verificacao"
 $checks = 'git','py','node','npm','gh','ffmpeg','pandoc','magick','rg','jq','dot','claude'
 foreach ($c in $checks) {
@@ -109,3 +168,4 @@ foreach ($c in $checks) {
 }
 
 Write-Host "`nConcluido. Se algo aparecer como FALTA, reabra o PowerShell e rode o script de novo." -ForegroundColor Cyan
+Read-Host "`nPressione Enter para fechar"
